@@ -128,44 +128,28 @@ public class Status {
                 display.reset();
                 int newRows = display.rows;
 
-                // Compute the scroll region that update() will expect, accounting
-                // for the current status lines and border. This prevents update()
-                // from entering the "growing" branch and scrolling content up
-                // unnecessarily — the status bar was already present before resize.
+                // After terminal resize, tmux resets the scroll region
+                // to full height. Sync our state to match, then let
+                // redraw() -> update() shrink it via the growing branch,
+                // which properly scrolls content up and adjusts the cursor.
                 int effectiveLines = size(lines);
-                scrollRegion = Math.max(0, newRows - 1 - effectiveLines);
+                int targetScrollRegion = Math.max(0, newRows - 1 - effectiveLines);
 
-                // Use a single save/restore to preserve cursor position across
-                // both cleanup and scroll region changes. change_scroll_region
-                // moves cursor to (0,0) on most terminals (DECSTBM spec).
-                terminal.puts(Capability.save_cursor);
-
-                // Clean up old status bar remnants:
-                // - When width decreases, old padded status text wraps to extra
-                //   lines above the status area during terminal reflow.
-                // - When height increases, old status lines remain at old position.
-                int clearStart = scrollRegion + 1;
-                if (newRows > oldRows && oldScrollRegion < oldRows - 1) {
-                    clearStart = Math.min(clearStart, oldScrollRegion + 1);
-                }
+                // Clear old status bar remnants that reflowed into the
+                // content area. Use save/restore to avoid disturbing
+                // the reflow cursor position.
                 if (effectiveLines > 0) {
-                    // Account for wrapped status lines when width decreased
-                    if (display.columns < oldColumns) {
-                        int wrappedPerLine = (oldColumns + display.columns - 1) / display.columns;
-                        int extraRows = (wrappedPerLine - 1) * effectiveLines;
-                        clearStart = Math.max(0, clearStart - extraRows);
-                    }
-                    for (int row = clearStart; row < newRows; row++) {
+                    terminal.puts(Capability.save_cursor);
+                    for (int row = targetScrollRegion + 1; row < newRows; row++) {
                         terminal.puts(Capability.cursor_address, row, 0);
                         terminal.puts(Capability.clr_eol);
                     }
+                    terminal.puts(Capability.restore_cursor);
                 }
 
-                // Set the scroll region to match what update() expects.
-                // The terminal emulator resets it to full screen on resize,
-                // so we must re-establish the restricted region here.
-                terminal.puts(Capability.change_scroll_region, 0, scrollRegion);
-                terminal.puts(Capability.restore_cursor);
+                scrollRegion = newRows - 1;
+
+                redraw();
             }
         }
     }
@@ -274,7 +258,9 @@ public class Status {
             }
             terminal.puts(Capability.restore_cursor);
         }
-        // update display
+        // Full redraw each time to avoid Display diff column-tracking
+        // bugs with styled AttributedStrings in the status area.
+        display.reset();
         display.update(lines, -1, flush);
     }
 
