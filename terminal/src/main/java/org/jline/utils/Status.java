@@ -98,7 +98,7 @@ public class Status {
         return size.getRows() > 0 && size.getRows() < 1000 && size.getColumns() > 0 && size.getColumns() < 1000;
     }
 
-    public void close() {
+    public synchronized void close() {
         if (supported) {
             terminal.puts(Capability.save_cursor);
             terminal.puts(Capability.change_scroll_region, 0, display.rows - 1);
@@ -115,7 +115,7 @@ public class Status {
         resize(terminal.getSize());
     }
 
-    public void resize(Size size) {
+    public synchronized void resize(Size size) {
         if (supported && isValid(size)) {
             int oldRows = display.rows;
             int oldColumns = display.columns;
@@ -154,7 +154,7 @@ public class Status {
         }
     }
 
-    public void reset() {
+    public synchronized void reset() {
         if (supported) {
             display.reset();
             scrollRegion = display.rows;
@@ -162,7 +162,7 @@ public class Status {
         }
     }
 
-    public void redraw() {
+    public synchronized void redraw() {
         if (suspended) {
             return;
         }
@@ -184,7 +184,7 @@ public class Status {
      * Returns <code>true</code> if the cursor may be misplaced and should
      * be updated.
      */
-    public void update(List<AttributedString> lines, boolean flush) {
+    public synchronized void update(List<AttributedString> lines, boolean flush) {
         if (!supported) {
             return;
         }
@@ -281,7 +281,7 @@ public class Status {
      * If the status was not already suspended, the lines
      * used by the status are cleared during this call.
      */
-    public void suspend() {
+    public synchronized void suspend() {
         if (!suspended) {
             suspended = true;
         }
@@ -293,7 +293,7 @@ public class Status {
      * If the status was suspended, the lines
      * used by the status will be drawn during this call.
      */
-    public void restore() {
+    public synchronized void restore() {
         if (suspended) {
             suspended = false;
             update(this.lines);
