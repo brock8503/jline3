@@ -128,10 +128,17 @@ public class Status {
                 display.reset();
                 int newRows = display.rows;
 
-                // After terminal resize, tmux resets the scroll region
-                // to full height. Sync our state to match, then let
+                // Reset the scroll region to full height, then let
                 // redraw() -> update() shrink it via the growing branch,
                 // which properly scrolls content up and adjusts the cursor.
+                // The reset must be explicit: tmux only resets the region
+                // when the height changes, so after a width-only resize the
+                // old region is still active, the growing branch's newlines
+                // on the bottom row scroll nothing, and its compensating
+                // cursor-up strands the cursor above the prompt.
+                terminal.puts(Capability.save_cursor);
+                terminal.puts(Capability.change_scroll_region, 0, newRows - 1);
+                terminal.puts(Capability.restore_cursor);
                 int effectiveLines = size(lines);
                 int targetScrollRegion = Math.max(0, newRows - 1 - effectiveLines);
 

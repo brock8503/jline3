@@ -255,6 +255,45 @@ public class StatusTest {
     }
 
     @Test
+    public void testWidthOnlyResizeKeepsCursorOnPromptRow() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.writer().print("c0\r\nc1\r\nc2\r\nc3\r\n");
+            terminal.flush();
+
+            // Like tmux, the virtual terminal keeps the scroll region when
+            // only the width changes, so newlines on the bottom row do not
+            // scroll the content area.
+            terminal.resizeScreen(COLS * 2, ROWS);
+            status.resize(terminal.getSize());
+            terminal.writer().print("PROMPT");
+            terminal.flush();
+
+            // Content may scroll up to make room for the status bar, but the
+            // prompt must land below it rather than overwrite it.
+            String[] rows = getAllRows(terminal);
+            int c3 = -1;
+            int prompt = -1;
+            for (int i = 0; i < rows.length; i++) {
+                if (rows[i].trim().equals("c3")) {
+                    c3 = i;
+                } else if (rows[i].trim().equals("PROMPT")) {
+                    prompt = i;
+                }
+            }
+            String screen = String.join("|", rows);
+            assertTrue(c3 >= 2, "content was overwritten: " + screen);
+            assertEquals("c2", rows[c3 - 1].trim());
+            assertEquals("c1", rows[c3 - 2].trim());
+            assertTrue(prompt > c3 && prompt < ROWS - 2, "prompt misplaced: " + screen);
+            assertEquals("s1", rows[ROWS - 2].trim());
+            assertEquals("s2", rows[ROWS - 1].trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);
