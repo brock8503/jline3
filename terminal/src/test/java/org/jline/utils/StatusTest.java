@@ -294,6 +294,35 @@ public class StatusTest {
     }
 
     @Test
+    public void testResizeClearsReflowedStatusRemnants() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.writer().print("c0\r\nc1\r\nPROMPT");
+            terminal.flush();
+
+            // Shrinking makes the terminal re-wrap the full-width padded
+            // status rows into more rows than before, so remnants land
+            // above the rows the status bar will occupy. The virtual
+            // terminal does not reflow, so simulate where tmux leaves them.
+            terminal.resizeScreen(COLS / 2, ROWS);
+            terminal.writer().print("\0337\033[5;1HREMNANT-A\033[7;1HREMNANT-B\0338");
+            terminal.flush();
+
+            status.resize(terminal.getSize());
+            terminal.flush();
+
+            String screen = String.join("|", getAllRows(terminal));
+            assertTrue(!screen.contains("REMNANT"), "remnants left behind: " + screen);
+            assertTrue(screen.contains("c1"), "content lost: " + screen);
+            assertTrue(screen.contains("PROMPT"), "prompt row lost: " + screen);
+            assertEquals("s1", getRow(terminal, ROWS - 2).trim());
+            assertEquals("s2", getRow(terminal, ROWS - 1).trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);

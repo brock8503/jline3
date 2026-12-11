@@ -140,18 +140,18 @@ public class Status {
                 terminal.puts(Capability.change_scroll_region, 0, newRows - 1);
                 terminal.puts(Capability.restore_cursor);
                 int effectiveLines = size(lines);
-                int targetScrollRegion = Math.max(0, newRows - 1 - effectiveLines);
 
-                // Clear old status bar remnants that reflowed into the
-                // content area. Use save/restore to avoid disturbing
-                // the reflow cursor position.
+                // Clear old status bar remnants. The status rows are padded
+                // to the full old width, so the terminal re-wraps them on
+                // resize: a shrink spreads each over several rows, a widen
+                // joins them. Either way they can land anywhere below the
+                // cursor, not just in the rows the status bar will occupy.
+                // Everything below the cursor is status remnant (the cursor
+                // sits at the end of the content area), so clear from the
+                // cursor to the end of the screen; the redraw below and the
+                // reader's redisplay repaint what belongs there.
                 if (effectiveLines > 0) {
-                    terminal.puts(Capability.save_cursor);
-                    for (int row = targetScrollRegion + 1; row < newRows; row++) {
-                        terminal.puts(Capability.cursor_address, row, 0);
-                        terminal.puts(Capability.clr_eol);
-                    }
-                    terminal.puts(Capability.restore_cursor);
+                    terminal.puts(Capability.clr_eos);
                 }
 
                 scrollRegion = newRows - 1;
