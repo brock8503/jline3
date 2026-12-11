@@ -234,6 +234,27 @@ public class StatusTest {
     }
 
     @Test
+    public void testUpdateAfterUnobservedWidenKeepsLinesOnSeparateRows() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(Arrays.asList(new AttributedString("first"), new AttributedString("second")));
+            terminal.flush();
+
+            // The terminal widens while nobody is listening for WINCH (e.g. the
+            // LineReader is not in readLine), so Status is never told.
+            int newCols = COLS * 2;
+            terminal.resizeScreen(newCols, ROWS);
+
+            status.update(Arrays.asList(new AttributedString("third"), new AttributedString("fourth")));
+            terminal.flush();
+
+            assertEquals("third", getRow(terminal, ROWS - 2).trim());
+            assertEquals("fourth", getRow(terminal, ROWS - 1).trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);

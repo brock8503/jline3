@@ -193,6 +193,16 @@ public class Status {
             return;
         }
 
+        // A resize can go unobserved (WINCH is only handled while a
+        // LineReader is in readLine), leaving the display at a stale width:
+        // full-width padded lines then fail to wrap and run together on one
+        // row. Resync first; resize() redraws this.lines at the new size.
+        Size size = terminal.getSize();
+        if (isValid(size) && (size.getRows() != display.rows || size.getColumns() != display.columns)) {
+            resize(size);
+            return;
+        }
+
         lines = new ArrayList<>(lines);
         // add border
         int rows = display.rows;
