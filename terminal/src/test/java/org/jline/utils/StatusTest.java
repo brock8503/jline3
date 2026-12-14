@@ -417,6 +417,26 @@ public class StatusTest {
     }
 
     @Test
+    public void testCloseErasesStatusRows() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.writer().print("content");
+            terminal.flush();
+
+            // Whatever runs after the application (e.g. the shell) must not
+            // print into a stale status bar
+            status.close();
+            terminal.flush();
+
+            assertEquals("", getRow(terminal, ROWS - 2).replace('\0', ' ').trim());
+            assertEquals("", getRow(terminal, ROWS - 1).replace('\0', ' ').trim());
+            assertEquals("content", getRow(terminal, 0).trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);

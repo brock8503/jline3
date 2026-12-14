@@ -105,6 +105,13 @@ public class Status {
     public synchronized void close() {
         if (supported) {
             terminal.puts(Capability.save_cursor);
+            // Erase the status rows so whatever runs next (e.g. the shell)
+            // does not print into a stale status bar
+            for (int row = display.rows - drawnLines; row < display.rows; row++) {
+                terminal.puts(Capability.cursor_address, row, 0);
+                terminal.puts(Capability.clr_eol);
+            }
+            drawnLines = 0;
             terminal.puts(Capability.change_scroll_region, 0, display.rows - 1);
             terminal.puts(Capability.restore_cursor);
             terminal.flush();
