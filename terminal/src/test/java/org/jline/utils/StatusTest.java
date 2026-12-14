@@ -437,6 +437,33 @@ public class StatusTest {
     }
 
     @Test
+    public void testResizeDoesNotScrollWhenThereIsRoomAboveStatus() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            terminal.writer().print("\033[H\033[2Jc0\r\nPROMPT");
+            terminal.flush();
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.flush();
+
+            // Repeated resizes with blank rows between the prompt and the
+            // status bar must neither scroll content into scrollback nor
+            // leave copies of the prompt row behind.
+            for (int cols : new int[] {COLS + 10, COLS + 20, COLS}) {
+                terminal.resizeScreen(cols, ROWS);
+                status.resize(terminal.getSize());
+                terminal.flush();
+            }
+            terminal.writer().print("!");
+            terminal.flush();
+
+            assertEquals(Arrays.asList("c0", "PROMPT!", "s1", "s2"), transcript(terminal));
+            assertEquals("c0", getRow(terminal, 0).trim());
+            assertEquals("PROMPT!", getRow(terminal, 1).trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);

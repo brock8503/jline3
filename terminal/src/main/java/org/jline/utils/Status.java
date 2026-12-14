@@ -252,17 +252,26 @@ public class Status {
         // Update the scroll region if needed.
         // Note that settings the scroll region usually moves the cursor, so we need to get ready for that.
         if (newScrollRegion < scrollRegion) {
-            // We need to scroll up to grow the status bar
-            terminal.puts(Capability.save_cursor);
-            terminal.puts(Capability.cursor_address, scrollRegion, 0);
-            for (int i = newScrollRegion; i < scrollRegion; i++) {
-                terminal.puts(Capability.cursor_down);
+            // Make room for the larger status bar below the cursor. Index
+            // (ESC D) down from the cursor once per added row: it scrolls
+            // the region only when the cursor reaches its bottom, so content
+            // scrolls just as far as needed, and it keeps the column. Moving
+            // back up then always lands on the cursor's original line.
+            // Scrolling from the bottom row instead scrolled unconditionally;
+            // with the cursor near the top that pushed the cursor's own line
+            // into scrollback, and the compensating cursor-up stuck at the
+            // top margin, so the prompt was redrawn on a new line and its
+            // old copy stayed in scrollback.
+            int grow = scrollRegion - newScrollRegion;
+            for (int i = 0; i < grow; i++) {
+                terminal.writer().write("\033D");
             }
-            terminal.puts(Capability.change_scroll_region, 0, newScrollRegion);
-            terminal.puts(Capability.restore_cursor);
-            for (int i = newScrollRegion; i < scrollRegion; i++) {
+            for (int i = 0; i < grow; i++) {
                 terminal.puts(Capability.cursor_up);
             }
+            terminal.puts(Capability.save_cursor);
+            terminal.puts(Capability.change_scroll_region, 0, newScrollRegion);
+            terminal.puts(Capability.restore_cursor);
             scrollRegion = newScrollRegion;
         } else if (newScrollRegion > scrollRegion) {
             terminal.puts(Capability.save_cursor);
