@@ -323,6 +323,31 @@ public class StatusTest {
     }
 
     @Test
+    public void testStatusTallerThanTerminalIsCappedAndKeepsPromptRow() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            List<AttributedString> many = new java.util.ArrayList<>();
+            for (int i = 1; i <= 15; i++) {
+                many.add(new AttributedString("e" + i));
+            }
+            status.update(many);
+            terminal.writer().print("PROMPT");
+            terminal.flush();
+
+            // Two rows stay free for content: the prompt and one more line.
+            int max = ROWS - 2;
+            assertEquals(max, status.size());
+            String[] rows = getAllRows(terminal);
+            String screen = String.join("|", rows);
+            assertTrue(screen.contains("PROMPT"), "prompt row overwritten: " + screen);
+            assertEquals("e1", rows[ROWS - max].trim());
+            assertEquals("e" + (max - 1), rows[ROWS - 2].trim());
+            assertEquals("… " + (15 - (max - 1)) + " more", rows[ROWS - 1].trim());
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);

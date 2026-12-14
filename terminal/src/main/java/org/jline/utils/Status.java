@@ -66,6 +66,8 @@ public class Status {
     protected List<AttributedString> lines = Collections.emptyList();
     protected int scrollRegion;
 
+    private static final int MIN_CONTENT_ROWS = 2;
+
     public static Status getStatus(Terminal terminal) {
         return getStatus(terminal, true);
     }
@@ -210,7 +212,7 @@ public class Status {
             return;
         }
 
-        lines = new ArrayList<>(lines);
+        lines = capLines(lines, display.rows);
         // add border
         int rows = display.rows;
         int columns = display.columns;
@@ -323,7 +325,38 @@ public class Status {
 
     private int size(List<?> lines) {
         int l = lines.size();
-        return l > 0 ? l + border : 0;
+        if (l == 0 || maxContentLines(display != null ? display.rows : 0) <= 0) {
+            return 0;
+        }
+        return Math.min(l, maxContentLines(display.rows)) + border;
+    }
+
+    /**
+     * Rows the status lines may use (excluding the border). Two rows stay
+     * free for content, so the prompt and the line above it remain visible:
+     * a status taller than the terminal would otherwise be drawn over the
+     * prompt row and leave the reader with no rows of its own.
+     */
+    private int maxContentLines(int rows) {
+        return rows - MIN_CONTENT_ROWS - border;
+    }
+
+    /**
+     * Returns a copy of lines that fits the terminal height. When it does
+     * not fit, the last visible row reports how many lines were left out.
+     */
+    private List<AttributedString> capLines(List<AttributedString> lines, int rows) {
+        int max = maxContentLines(rows);
+        if (max <= 0) {
+            return new ArrayList<>();
+        }
+        if (lines.size() <= max) {
+            return new ArrayList<>(lines);
+        }
+        List<AttributedString> capped = new ArrayList<>(lines.subList(0, max - 1));
+        int hidden = lines.size() - (max - 1);
+        capped.add(new AttributedString("… " + hidden + " more", AttributedStyle.DEFAULT.faint()));
+        return capped;
     }
 
     @Override
