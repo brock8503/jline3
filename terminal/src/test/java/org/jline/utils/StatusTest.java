@@ -47,6 +47,37 @@ public class StatusTest {
         return rows;
     }
 
+    private List<String> transcript(VirtualTerminal terminal) {
+        // Scrollback followed by the screen, trimmed, blank rows dropped
+        List<String> out = new java.util.ArrayList<>();
+        try {
+            java.lang.reflect.Field v = VirtualTerminal.class.getDeclaredField("virtual");
+            v.setAccessible(true);
+            java.lang.reflect.Field h = ScreenTerminal.class.getDeclaredField("history");
+            h.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            List<long[]> history = (List<long[]>) h.get(v.get(terminal));
+            for (long[] row : history) {
+                StringBuilder sb = new StringBuilder();
+                for (long c : row) {
+                    sb.append((char) (c & 0xffff));
+                }
+                out.add(sb.toString());
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        out.addAll(Arrays.asList(getAllRows(terminal)));
+        List<String> nonBlank = new java.util.ArrayList<>();
+        for (String row : out) {
+            String t = row.replace('\0', ' ').trim();
+            if (!t.isEmpty()) {
+                nonBlank.add(t);
+            }
+        }
+        return nonBlank;
+    }
+
     private List<AttributedString> statusLine(String text) {
         return Collections.singletonList(new AttributedString(text));
     }
@@ -271,23 +302,10 @@ public class StatusTest {
             terminal.writer().print("PROMPT");
             terminal.flush();
 
-            // Content may scroll up to make room for the status bar, but the
-            // prompt must land below it rather than overwrite it.
+            // Content may scroll into scrollback to make room for the status
+            // bar, but nothing may be lost, overwritten or reordered.
+            assertEquals(Arrays.asList("c0", "c1", "c2", "c3", "PROMPT", "s1", "s2"), transcript(terminal));
             String[] rows = getAllRows(terminal);
-            int c3 = -1;
-            int prompt = -1;
-            for (int i = 0; i < rows.length; i++) {
-                if (rows[i].trim().equals("c3")) {
-                    c3 = i;
-                } else if (rows[i].trim().equals("PROMPT")) {
-                    prompt = i;
-                }
-            }
-            String screen = String.join("|", rows);
-            assertTrue(c3 >= 2, "content was overwritten: " + screen);
-            assertEquals("c2", rows[c3 - 1].trim());
-            assertEquals("c1", rows[c3 - 2].trim());
-            assertTrue(prompt > c3 && prompt < ROWS - 2, "prompt misplaced: " + screen);
             assertEquals("s1", rows[ROWS - 2].trim());
             assertEquals("s2", rows[ROWS - 1].trim());
         }
@@ -315,8 +333,7 @@ public class StatusTest {
 
             String screen = String.join("|", getAllRows(terminal));
             assertTrue(!screen.contains("REMNANT"), "remnants left behind: " + screen);
-            assertTrue(screen.contains("c1"), "content lost: " + screen);
-            assertTrue(screen.contains("PROMPT"), "prompt row lost: " + screen);
+            assertEquals(Arrays.asList("c0", "c1", "PROMPT", "s1", "s2"), transcript(terminal));
             assertEquals("s1", getRow(terminal, ROWS - 2).trim());
             assertEquals("s2", getRow(terminal, ROWS - 1).trim());
         }
@@ -344,6 +361,58 @@ public class StatusTest {
             assertEquals("e1", rows[ROWS - max].trim());
             assertEquals("e" + (max - 1), rows[ROWS - 2].trim());
             assertEquals("… " + (15 - (max - 1)) + " more", rows[ROWS - 1].trim());
+        }
+    }
+
+    @Test
+    public void testStatusRowsAreNotPaddedWithSpaces() throws IOException {
+        // Padding cells are real content to the terminal: on a shrink it
+        // re-wraps them into extra rows and pushes those into scrollback,
+        // out of reach of any cleanup. Rows must be cleared, not padded.
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (org.jline.terminal.impl.ExternalTerminal terminal = new org.jline.terminal.impl.ExternalTerminal(
+                "test", "xterm", new java.io.ByteArrayInputStream(new byte[0]), out, StandardCharsets.UTF_8)) {
+            terminal.setSize(new Size(COLS, ROWS));
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(statusLine("short"));
+            terminal.flush();
+            String written = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            assertTrue(written.contains("short"), "status not drawn: " + written);
+            assertTrue(!written.contains("short   "), "status row padded with spaces: " + written);
+        }
+    }
+
+    @Test
+    public void testLongStatusLineStopsShortOfLastColumn() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            // Writing the last column leaves the row flagged as wrapped, so
+            // the terminal joins it with the next row on a widen.
+            StringBuilder longLine = new StringBuilder();
+            for (int i = 0; i < COLS + 10; i++) {
+                longLine.append('x');
+            }
+            status.update(statusLine(longLine.toString()));
+            terminal.flush();
+            String row = getRow(terminal, ROWS - 1);
+            assertEquals(' ', row.charAt(COLS - 1), "last column written: " + row);
+            assertTrue(row.trim().endsWith("…"), "truncation not marked: " + row);
+        }
+    }
+
+    @Test
+    public void testShorterUpdateClearsLongerPreviousLine() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(Arrays.asList(new AttributedString("a much longer first line"), new AttributedString("two")));
+            terminal.flush();
+            status.update(Arrays.asList(new AttributedString("a"), new AttributedString("b")));
+            terminal.flush();
+            assertEquals("a", getRow(terminal, ROWS - 2).trim());
+            assertEquals("b", getRow(terminal, ROWS - 1).trim());
         }
     }
 
@@ -379,7 +448,8 @@ public class StatusTest {
 
             String lastRow = getRow(terminal, ROWS - 1);
             assertEquals(20, lastRow.length());
-            assertTrue(lastRow.endsWith("…"), "Expected ellipsis at end, got: " + lastRow);
+            // The last column stays empty so the row is never flagged as wrapped
+            assertTrue(lastRow.endsWith("… "), "Expected ellipsis before the last column, got: " + lastRow);
         }
     }
 

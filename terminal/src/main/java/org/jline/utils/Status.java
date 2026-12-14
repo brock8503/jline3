@@ -67,6 +67,8 @@ public class Status {
     protected int scrollRegion;
 
     private static final int MIN_CONTENT_ROWS = 2;
+    // Status rows drawn by the last update, so a shorter status can clear them
+    private int drawnLines;
 
     public static Status getStatus(Terminal terminal) {
         return getStatus(terminal, true);
@@ -128,6 +130,7 @@ public class Status {
             if (display.rows != oldRows || display.columns != oldColumns) {
                 int oldScrollRegion = scrollRegion;
                 display.reset();
+                drawnLines = 0;
                 int newRows = display.rows;
 
                 // Reset the scroll region to full height, then let
@@ -166,6 +169,7 @@ public class Status {
     public synchronized void reset() {
         if (supported) {
             display.reset();
+            drawnLines = 0;
             scrollRegion = display.rows;
             terminal.puts(Capability.change_scroll_region, 0, scrollRegion);
         }
@@ -217,26 +221,25 @@ public class Status {
         int rows = display.rows;
         int columns = display.columns;
         if (border == 1 && !lines.isEmpty() && rows > 1) {
-            lines.add(0, getBorderString(columns));
+            lines.add(0, getBorderString(Math.max(1, columns - 1)));
         }
-        // trim or complete lines to the full width
+        // Trim lines so they stop short of the last column, and do not pad
+        // them: rows are cleared before drawing instead. Padding cells and
+        // writes to the last column are real content to the terminal, which
+        // re-wraps them on resize (a shrink spreads each row over several,
+        // pushing the excess into scrollback; a widen joins rows that
+        // auto-wrapped), leaving remnants no redraw can reach.
+        int maxWidth = Math.max(1, columns - 1);
         for (int i = 0; i < lines.size(); i++) {
             AttributedString str = lines.get(i);
-            if (str.columnLength() > columns) {
-                str = new AttributedStringBuilder(columns)
-                        .append(lines.get(i).columnSubSequence(0, columns - ellipsis.columnLength()))
+            if (str.columnLength() > maxWidth) {
+                str = new AttributedStringBuilder(maxWidth)
+                        .append(str.columnSubSequence(0, maxWidth - ellipsis.columnLength()))
                         .append(ellipsis)
-                        .toAttributedString();
-            } else if (str.columnLength() < columns) {
-                str = new AttributedStringBuilder(columns)
-                        .append(str)
-                        .append(' ', columns - str.columnLength())
                         .toAttributedString();
             }
             lines.set(i, str);
         }
-
-        List<AttributedString> oldLines = this.display.oldLines;
 
         int newScrollRegion = display.rows - 1 - lines.size();
         // Update the scroll region if needed.
@@ -261,26 +264,29 @@ public class Status {
             scrollRegion = newScrollRegion;
         }
 
-        // if the display has more lines, we need to add empty ones to make sure they will be erased
-        List<AttributedString> toDraw = new ArrayList<>(lines);
-        int nbToDraw = toDraw.size();
-        int nbOldLines = oldLines.size();
-        if (nbOldLines > nbToDraw) {
+        // Clear every row the old or new status occupies, then draw each
+        // line at its row. Rows are addressed directly rather than through
+        // Display, which reaches the next row by writing up to the last
+        // column and letting the terminal auto-wrap: that leaves the rows
+        // flagged as wrapped, so the terminal re-wraps the status bar on
+        // resize. Clearing instead of padding keeps unused cells empty.
+        int toClear = Math.max(drawnLines, lines.size());
+        if (toClear > 0) {
             terminal.puts(Capability.save_cursor);
-            terminal.puts(Capability.cursor_address, display.rows - nbOldLines, 0);
-            for (int i = 0; i < nbOldLines - nbToDraw; i++) {
+            for (int row = display.rows - toClear; row < display.rows; row++) {
+                terminal.puts(Capability.cursor_address, row, 0);
                 terminal.puts(Capability.clr_eol);
-                if (i < nbOldLines - nbToDraw - 1) {
-                    terminal.puts(Capability.cursor_down);
+                int i = row - (display.rows - lines.size());
+                if (i >= 0) {
+                    terminal.writer().write(lines.get(i).toAnsi(terminal));
                 }
-                oldLines.remove(0);
             }
             terminal.puts(Capability.restore_cursor);
         }
-        // Full redraw each time to avoid Display diff column-tracking
-        // bugs with styled AttributedStrings in the status area.
-        display.reset();
-        display.update(lines, -1, flush);
+        drawnLines = lines.size();
+        if (flush) {
+            terminal.flush();
+        }
     }
 
     private AttributedString getBorderString(int columns) {
