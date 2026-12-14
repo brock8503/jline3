@@ -104,17 +104,17 @@ public class Status {
 
     public synchronized void close() {
         if (supported) {
-            terminal.puts(Capability.save_cursor);
+            puts(Capability.save_cursor);
             // Erase the status rows so whatever runs next (e.g. the shell)
             // does not print into a stale status bar
             for (int row = display.rows - drawnLines; row < display.rows; row++) {
-                terminal.puts(Capability.cursor_address, row, 0);
-                terminal.puts(Capability.clr_eol);
+                puts(Capability.cursor_address, row, 0);
+                puts(Capability.clr_eol);
             }
             drawnLines = 0;
-            terminal.puts(Capability.change_scroll_region, 0, display.rows - 1);
-            terminal.puts(Capability.restore_cursor);
-            terminal.flush();
+            puts(Capability.change_scroll_region, 0, display.rows - 1);
+            puts(Capability.restore_cursor);
+            emit(true);
         }
     }
 
@@ -148,9 +148,9 @@ public class Status {
                 // old region is still active, the growing branch's newlines
                 // on the bottom row scroll nothing, and its compensating
                 // cursor-up strands the cursor above the prompt.
-                terminal.puts(Capability.save_cursor);
-                terminal.puts(Capability.change_scroll_region, 0, newRows - 1);
-                terminal.puts(Capability.restore_cursor);
+                puts(Capability.save_cursor);
+                puts(Capability.change_scroll_region, 0, newRows - 1);
+                puts(Capability.restore_cursor);
                 int effectiveLines = size(lines);
 
                 // Clear old status bar remnants. The status rows are padded
@@ -163,12 +163,20 @@ public class Status {
                 // cursor to the end of the screen; the redraw below and the
                 // reader's redisplay repaint what belongs there.
                 if (effectiveLines > 0) {
-                    terminal.puts(Capability.clr_eos);
+                    puts(Capability.clr_eos);
                 }
 
                 scrollRegion = newRows - 1;
 
-                redraw();
+                // Hold redraw()'s output so the region change and the new
+                // status rows go out together in one write
+                deferEmit = true;
+                try {
+                    redraw();
+                } finally {
+                    deferEmit = false;
+                }
+                emit(true);
             }
         }
     }
@@ -178,7 +186,8 @@ public class Status {
             display.reset();
             drawnLines = 0;
             scrollRegion = display.rows;
-            terminal.puts(Capability.change_scroll_region, 0, scrollRegion);
+            puts(Capability.change_scroll_region, 0, scrollRegion);
+            emit(false);
         }
     }
 
@@ -264,19 +273,19 @@ public class Status {
             // old copy stayed in scrollback.
             int grow = scrollRegion - newScrollRegion;
             for (int i = 0; i < grow; i++) {
-                terminal.writer().write("\033D");
+                out.append("\033D");
             }
             for (int i = 0; i < grow; i++) {
-                terminal.puts(Capability.cursor_up);
+                puts(Capability.cursor_up);
             }
-            terminal.puts(Capability.save_cursor);
-            terminal.puts(Capability.change_scroll_region, 0, newScrollRegion);
-            terminal.puts(Capability.restore_cursor);
+            puts(Capability.save_cursor);
+            puts(Capability.change_scroll_region, 0, newScrollRegion);
+            puts(Capability.restore_cursor);
             scrollRegion = newScrollRegion;
         } else if (newScrollRegion > scrollRegion) {
-            terminal.puts(Capability.save_cursor);
-            terminal.puts(Capability.change_scroll_region, 0, newScrollRegion);
-            terminal.puts(Capability.restore_cursor);
+            puts(Capability.save_cursor);
+            puts(Capability.change_scroll_region, 0, newScrollRegion);
+            puts(Capability.restore_cursor);
             scrollRegion = newScrollRegion;
         }
 
@@ -288,21 +297,19 @@ public class Status {
         // resize. Clearing instead of padding keeps unused cells empty.
         int toClear = Math.max(drawnLines, lines.size());
         if (toClear > 0) {
-            terminal.puts(Capability.save_cursor);
+            puts(Capability.save_cursor);
             for (int row = display.rows - toClear; row < display.rows; row++) {
-                terminal.puts(Capability.cursor_address, row, 0);
-                terminal.puts(Capability.clr_eol);
+                puts(Capability.cursor_address, row, 0);
+                puts(Capability.clr_eol);
                 int i = row - (display.rows - lines.size());
                 if (i >= 0) {
-                    terminal.writer().write(lines.get(i).toAnsi(terminal));
+                    out.append(lines.get(i).toAnsi(terminal));
                 }
             }
-            terminal.puts(Capability.restore_cursor);
+            puts(Capability.restore_cursor);
         }
         drawnLines = lines.size();
-        if (flush) {
-            terminal.flush();
-        }
+        emit(flush);
     }
 
     private AttributedString getBorderString(int columns) {
@@ -384,6 +391,35 @@ public class Status {
     @Override
     public String toString() {
         return "Status[" + "supported=" + supported + ']';
+    }
+
+    // Pending output of the current operation. Status is drawn from
+    // background threads while a LineReader may be echoing input on another;
+    // writing a whole operation in one write() keeps the reader's output from
+    // landing between a cursor move and the text drawn there.
+    private final StringBuilder out = new StringBuilder();
+
+    private void puts(Capability capability, Object... params) {
+        String str = terminal.getStringCapability(capability);
+        if (str != null) {
+            Curses.tputs(out, str, params);
+        }
+    }
+
+    // Set while resize() redraws, so its output is written once at the end
+    private boolean deferEmit;
+
+    private void emit(boolean flush) {
+        if (deferEmit) {
+            return;
+        }
+        if (out.length() > 0) {
+            terminal.writer().write(out.toString());
+            out.setLength(0);
+        }
+        if (flush) {
+            terminal.flush();
+        }
     }
 
     static class MovingCursorDisplay extends Display {

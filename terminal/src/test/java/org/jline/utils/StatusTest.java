@@ -384,6 +384,62 @@ public class StatusTest {
     }
 
     @Test
+    public void testEachStatusOperationIsWrittenInOneWrite() throws IOException {
+        // The status is redrawn from background threads while the reader
+        // echoes input on its own thread. Each write() is atomic, so every
+        // status operation must go out in a single write; otherwise reader
+        // output lands between a cursor move and the status text and the
+        // status is drawn into the prompt row.
+        final java.util.List<String> writes = new java.util.ArrayList<>();
+        java.io.Writer recorder = new java.io.Writer() {
+            @Override
+            public void write(char[] cbuf, int off, int len) {
+                writes.add(new String(cbuf, off, len));
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        final java.io.PrintWriter writer = new java.io.PrintWriter(recorder);
+        try (org.jline.terminal.impl.ExternalTerminal terminal =
+                new org.jline.terminal.impl.ExternalTerminal(
+                        "test",
+                        "xterm",
+                        new java.io.ByteArrayInputStream(new byte[0]),
+                        new java.io.ByteArrayOutputStream(),
+                        StandardCharsets.UTF_8) {
+                    @Override
+                    public java.io.PrintWriter writer() {
+                        return writer;
+                    }
+                }) {
+            terminal.setSize(new Size(COLS, ROWS));
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+
+            writes.clear();
+            status.update(Arrays.asList(new AttributedString("first"), new AttributedString("second")));
+            assertEquals(1, writes.size(), "update split into writes: " + writes);
+
+            writes.clear();
+            status.update(statusLine("third"));
+            assertEquals(1, writes.size(), "shrinking update split into writes: " + writes);
+
+            writes.clear();
+            terminal.setSize(new Size(COLS - 5, ROWS));
+            status.resize(terminal.getSize());
+            assertEquals(1, writes.size(), "resize split into writes: " + writes);
+
+            writes.clear();
+            status.close();
+            assertEquals(1, writes.size(), "close split into writes: " + writes);
+        }
+    }
+
+    @Test
     public void testLongStatusLineStopsShortOfLastColumn() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);
