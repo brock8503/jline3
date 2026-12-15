@@ -112,6 +112,7 @@ public class Status {
                 puts(Capability.clr_eol);
             }
             drawnLines = 0;
+            drawnContent = null;
             puts(Capability.change_scroll_region, 0, display.rows - 1);
             puts(Capability.restore_cursor);
             emit(true);
@@ -138,6 +139,7 @@ public class Status {
                 int oldScrollRegion = scrollRegion;
                 display.reset();
                 drawnLines = 0;
+                drawnContent = null;
                 int newRows = display.rows;
 
                 // Reset the scroll region to full height, then let
@@ -185,6 +187,7 @@ public class Status {
         if (supported) {
             display.reset();
             drawnLines = 0;
+            drawnContent = null;
             scrollRegion = display.rows;
             puts(Capability.change_scroll_region, 0, scrollRegion);
             emit(false);
@@ -257,6 +260,17 @@ public class Status {
             lines.set(i, str);
         }
 
+        // Rows identical to what is on screen need no output. The reader
+        // redraws the status after every keystroke and printAbove; each
+        // rewrite is output that may still be in flight when the terminal
+        // resizes, and its absolute row moves then land on the new grid and
+        // paint over the content there. Clearing the screen (reset()) and
+        // resizing forget what was drawn, so those always redraw.
+        if (lines.equals(drawnContent) && display.rows - 1 - lines.size() == scrollRegion) {
+            emit(flush);
+            return;
+        }
+
         int newScrollRegion = display.rows - 1 - lines.size();
         // Update the scroll region if needed.
         // Note that settings the scroll region usually moves the cursor, so we need to get ready for that.
@@ -309,6 +323,7 @@ public class Status {
             puts(Capability.restore_cursor);
         }
         drawnLines = lines.size();
+        drawnContent = new ArrayList<>(lines);
         emit(flush);
     }
 
@@ -405,6 +420,9 @@ public class Status {
             Curses.tputs(out, str, params);
         }
     }
+
+    // The rows last drawn, or null when the screen no longer shows them
+    private List<AttributedString> drawnContent;
 
     // Set while resize() redraws, so its output is written once at the end
     private boolean deferEmit;

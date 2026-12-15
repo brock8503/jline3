@@ -384,6 +384,60 @@ public class StatusTest {
     }
 
     @Test
+    public void testUnchangedStatusIsNotRedrawn() throws IOException {
+        // The reader redraws the status after every keystroke and every
+        // printAbove. Rewriting identical rows is not free: output still in
+        // flight when the terminal resizes is applied to the new grid, and
+        // its absolute row moves then paint over the content there.
+        final java.util.List<String> writes = new java.util.ArrayList<>();
+        java.io.Writer recorder = new java.io.Writer() {
+            @Override
+            public void write(char[] cbuf, int off, int len) {
+                writes.add(new String(cbuf, off, len));
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        final java.io.PrintWriter writer = new java.io.PrintWriter(recorder);
+        try (org.jline.terminal.impl.ExternalTerminal terminal =
+                new org.jline.terminal.impl.ExternalTerminal(
+                        "test",
+                        "xterm",
+                        new java.io.ByteArrayInputStream(new byte[0]),
+                        new java.io.ByteArrayOutputStream(),
+                        StandardCharsets.UTF_8) {
+                    @Override
+                    public java.io.PrintWriter writer() {
+                        return writer;
+                    }
+                }) {
+            terminal.setSize(new Size(COLS, ROWS));
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            status.update(statusLine("same"));
+
+            writes.clear();
+            status.update(statusLine("same"));
+            status.redraw();
+            assertEquals(0, writes.size(), "unchanged status redrawn: " + writes);
+
+            status.update(statusLine("changed"));
+            assertEquals(1, writes.size(), "changed status not drawn: " + writes);
+
+            // reset() is called after the screen is cleared: draw again
+            writes.clear();
+            status.reset();
+            writes.clear();
+            status.update(statusLine("changed"));
+            assertEquals(1, writes.size(), "status not redrawn after reset: " + writes);
+        }
+    }
+
+    @Test
     public void testEachStatusOperationIsWrittenInOneWrite() throws IOException {
         // The status is redrawn from background threads while the reader
         // echoes input on its own thread. Each write() is atomic, so every
