@@ -1270,13 +1270,46 @@ public class LineReaderImpl implements LineReader, Flushable {
         return str;
     }
 
+    /** How long a size must stay unchanged before a resize is acted on. */
+    private static final long WINCH_SETTLE_MS = 25;
+
+    /** Upper bound on waiting for the size to settle. */
+    private static final long WINCH_SETTLE_MAX_MS = 250;
+
+    /**
+     * Reads the buffer size once it has stopped changing. A terminal can
+     * briefly report a stale size around a resize (tmux zoom has been seen
+     * to report the previous size a few hundred ms later, then the new one
+     * again); acting on such a reading redraws the prompt and status for a
+     * size the terminal no longer has, scrolling and clearing content, and
+     * signals arriving meanwhile may be coalesced into this one.
+     */
+    private Size settledBufferSize() {
+        Size last = terminal.getBufferSize();
+        long deadline = System.currentTimeMillis() + WINCH_SETTLE_MAX_MS;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(WINCH_SETTLE_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            Size now = terminal.getBufferSize();
+            if (now.getRows() == last.getRows() && now.getColumns() == last.getColumns()) {
+                return now;
+            }
+            last = now;
+        }
+        return last;
+    }
+
     protected synchronized void handleSignal(Signal signal) {
         doAutosuggestion = false;
         if (signal == Signal.WINCH) {
             // Check if the character grid size actually changed.
             // Pixel-level resizing can trigger SIGWINCH without changing
             // the number of rows/columns.
-            Size newSize = terminal.getBufferSize();
+            Size newSize = settledBufferSize();
             if (newSize.getRows() != size.getRows() || newSize.getColumns() != size.getColumns()) {
                 // Recreate the display to reset cursor tracking. After a resize,
                 // the terminal has reflowed content and the old cursor position
