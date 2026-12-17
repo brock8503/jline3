@@ -1323,6 +1323,14 @@ public class LineReaderImpl implements LineReader, Flushable {
                 // cursor assumption (cursorPos = 0).
                 terminal.puts(Capability.carriage_return);
                 redisplay();
+            } else {
+                // Same size, but the terminal may have reset the scroll
+                // region on the way (tmux does on every resize, so a zoom
+                // in and out ends here): let the status restore it
+                Status status = Status.getStatus(terminal, false);
+                if (status != null) {
+                    status.resize(size);
+                }
             }
         } else if (signal == Signal.CONT) {
             terminal.enterRawMode();

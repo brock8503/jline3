@@ -21,6 +21,7 @@ import org.jline.terminal.impl.ExternalTerminal;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class WinchSettleTest {
 
@@ -66,6 +67,31 @@ public class WinchSettleTest {
 
             assertEquals(new Size(101, 24), reader.size);
             assertEquals("", out.toString(StandardCharsets.UTF_8.name()), "redrew for a transient size");
+        }
+    }
+
+    @Test
+    public void winchAtTheSameSizeRestoresTheStatusScrollRegion() throws IOException {
+        // tmux resets the scroll region on every resize, so a resize signal
+        // that ends at the starting size (a zoom in and out handled late)
+        // still leaves the status without its region; the handler must let
+        // the status restore it.
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (BouncingTerminal terminal = new BouncingTerminal(out)) {
+            terminal.setSize(new Size(101, 24));
+            LineReaderImpl reader = new LineReaderImpl(terminal);
+            reader.size.copy(new Size(101, 24));
+            org.jline.utils.Status status = org.jline.utils.Status.getStatus(terminal);
+            status.update(java.util.Collections.singletonList(new org.jline.utils.AttributedString("bar")));
+            terminal.flush();
+            out.reset();
+
+            reader.handleSignal(Signal.WINCH);
+            terminal.flush();
+
+            assertTrue(
+                    out.toString(StandardCharsets.UTF_8.name()).contains("\033[1;23r"),
+                    "scroll region not restored: " + out.toString(StandardCharsets.UTF_8.name()));
         }
     }
 }

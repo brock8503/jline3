@@ -179,8 +179,34 @@ public class Status {
                     deferEmit = false;
                 }
                 emit(true);
+            } else if (drawnLines > 0) {
+                // Same grid size, but a resize signal still means the
+                // terminal may have reset the scroll region: tmux does on
+                // every resize, including a zoom that ends at the starting
+                // size. Without the region, output scrolls the status rows
+                // too and leaves copies of them in the content area. The
+                // rows themselves are intact, so restoring the region is
+                // enough.
+                reassertScrollRegion();
+                emit(true);
             }
         }
+    }
+
+    /**
+     * Sends the current scroll region again. The terminal can lose it
+     * without Status seeing why (tmux resets it on every resize, and a
+     * resize signal can arrive late, be coalesced, or come while no reader
+     * handles it). With the region lost, output scrolls the status rows
+     * along with the content and leaves copies of them above the bar, and
+     * nothing would ever send it again: the region is otherwise only sent
+     * when its size changes. A few bytes per drawing update make the bar
+     * heal the next time its content changes.
+     */
+    private void reassertScrollRegion() {
+        puts(Capability.save_cursor);
+        puts(Capability.change_scroll_region, 0, scrollRegion);
+        puts(Capability.restore_cursor);
     }
 
     public synchronized void reset() {
@@ -301,6 +327,8 @@ public class Status {
             puts(Capability.change_scroll_region, 0, newScrollRegion);
             puts(Capability.restore_cursor);
             scrollRegion = newScrollRegion;
+        } else {
+            reassertScrollRegion();
         }
 
         // Clear every row the old or new status occupies, then draw each

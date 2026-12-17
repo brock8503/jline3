@@ -574,6 +574,66 @@ public class StatusTest {
     }
 
     @Test
+    public void testSameSizeResizeRestoresScrollRegionResetByTerminal() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            terminal.writer().print("\033[H\033[2J");
+            terminal.flush();
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.flush();
+
+            // tmux resets the scroll region on every resize, even a zoom
+            // that ends at the size the pane started with
+            terminal.writer().print("\0337\033[r\0338");
+            terminal.flush();
+            status.resize(terminal.getSize());
+            terminal.flush();
+
+            // Output at the bottom of the content area must scroll only
+            // the content, never the status rows
+            terminal.writer().print("\033[" + (ROWS - 2) + ";1H");
+            for (int i = 0; i < 3; i++) {
+                terminal.writer().print("line" + i + "\r\n");
+            }
+            terminal.flush();
+
+            assertEquals("s1", getRow(terminal, ROWS - 2).trim());
+            assertEquals("s2", getRow(terminal, ROWS - 1).trim());
+            assertEquals(Arrays.asList("line0", "line1", "line2", "s1", "s2"), transcript(terminal));
+        }
+    }
+
+    @Test
+    public void testUpdateRestoresScrollRegionLostWithoutAResize() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
+            Status status = Status.getStatus(terminal);
+            assertNotNull(status);
+            terminal.writer().print("\033[H\033[2J");
+            terminal.flush();
+            status.update(Arrays.asList(new AttributedString("s1"), new AttributedString("s2")));
+            terminal.flush();
+
+            // The region is lost with no signal Status could see; the next
+            // change of the status content must restore it
+            terminal.writer().print("\0337\033[r\0338");
+            terminal.flush();
+            status.update(Arrays.asList(new AttributedString("t1"), new AttributedString("s2")));
+            terminal.flush();
+
+            terminal.writer().print("\033[" + (ROWS - 2) + ";1H");
+            for (int i = 0; i < 3; i++) {
+                terminal.writer().print("line" + i + "\r\n");
+            }
+            terminal.flush();
+
+            assertEquals("t1", getRow(terminal, ROWS - 2).trim());
+            assertEquals("s2", getRow(terminal, ROWS - 1).trim());
+            assertEquals(Arrays.asList("line0", "line1", "line2", "t1", "s2"), transcript(terminal));
+        }
+    }
+
+    @Test
     public void testWinchSignalTriggersResize() throws IOException {
         try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, COLS, ROWS)) {
             Status status = Status.getStatus(terminal);
